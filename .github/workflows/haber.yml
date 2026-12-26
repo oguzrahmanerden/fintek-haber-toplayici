@@ -1,0 +1,58 @@
+# FİNTEK 1 — büyük ajans haberleri zamanlayıcısı (açık depo: GitHub'ın ücretsiz çalışma hakkı).
+# Bu depoda YALNIZ bu dosya ve son_calisma.txt var. Program ve haber verisi kapalı oguzrahmanerden/degerleme deposunun
+# haber-reuters dalındadır; oraya DEGERLEME_YAZMA sırrındaki (yalnız o depoya yazma yetkili) anahtarla yazılır.
+name: FINTEK haber
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      geriye:
+        description: 'Geriye dönük tarama aralığı (örnek 2026-12-26:2027-01-01); boş = normal çalışma'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: haber
+  cancel-in-progress: false
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Haber programını ve verisini al (kapalı depo)
+        uses: actions/checkout@v4
+        with:
+          repository: oguzrahmanerden/degerleme
+          ref: haber-reuters
+          token: ${{ secrets.DEGERLEME_YAZMA }}
+          path: veri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Haberleri çek
+        env:
+          GERIYE: ${{ github.event.inputs.geriye }}
+        run: cd veri && python -X utf8 reuters/reuters_cek.py
+      - name: Kapalı depoya kaydet
+        run: |
+          cd veri
+          git config user.name "fintek1-haber"
+          git config user.email "fintek1-haber@users.noreply.github.com"
+          git add reuters
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Reuters haber $(TZ=Europe/Istanbul date '+%d.%m.%Y %H:%M')"
+          for i in 1 2 3; do git pull -q --rebase origin haber-reuters && git push -q origin HEAD:haber-reuters && exit 0; sleep 5; done
+          exit 1
+      - name: Günlük canlı tutma (60 gün hareketsiz açık depoda zamanlayıcı kapanmasın)
+        uses: actions/checkout@v4
+        with:
+          path: kendi
+      - run: |
+          cd kendi
+          g=$(TZ=Europe/Istanbul date +%Y-%m-%d)
+          [ "$(cat son_calisma.txt 2>/dev/null)" = "$g" ] && exit 0
+          echo "$g" > son_calisma.txt
+          git config user.name "fintek1-haber"; git config user.email "fintek1-haber@users.noreply.github.com"
+          git add son_calisma.txt && git commit -q -m "çalışıyor $g" && git push -q || true
